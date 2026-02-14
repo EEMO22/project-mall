@@ -1,0 +1,185 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  BUYER
+  SELLER
+  ADMIN
+}
+
+enum ProductStatus {
+  DRAFT
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum OrderStatus {
+  PLACED
+  PAID
+  CANCELLED
+  SHIPPED
+  DELIVERED
+}
+
+enum PaymentStatus {
+  PENDING
+  AUTHORIZED
+  FAILED
+  REFUNDED
+}
+
+model User {
+  /// Use stable id values to keep order and moderation references immutable over time.
+  id           String               @id @default(cuid())
+  email        String               @unique
+  name         String?
+  passwordHash String
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+  roles        UserRoleAssignment[]
+  sellerProfile SellerProfile?
+  products     Product[]
+  cart         Cart?
+  orders       Order[]
+  moderationLogs ModerationLog[]
+}
+
+model UserRoleAssignment {
+  /// Split role assignments into rows so one user can hold multiple roles safely.
+  userId    String
+  role      Role
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, role])
+}
+
+model SellerProfile {
+  /// Keep seller metadata optional so buyer accounts can upgrade without migration friction.
+  id           String   @id @default(cuid())
+  userId       String   @unique
+  displayName  String
+  description  String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Product {
+  /// Product lifecycle status controls public visibility and protects marketplace quality.
+  id            String        @id @default(cuid())
+  sellerId      String
+  title         String
+  descriptionHtml String
+  priceKrw      Int
+  stock         Int
+  status        ProductStatus @default(DRAFT)
+  rejectionReason String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  seller        User          @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+  images        ProductImage[]
+  cartItems     CartItem[]
+  orderItems    OrderItem[]
+  moderationLogs ModerationLog[]
+
+  @@index([status, createdAt])
+  @@index([sellerId, status])
+}
+
+model ProductImage {
+  id        String   @id @default(cuid())
+  productId String
+  url       String
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, sortOrder])
+}
+
+model Cart {
+  /// One active cart per buyer simplifies checkout semantics for MVP.
+  id        String     @id @default(cuid())
+  userId    String     @unique
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items     CartItem[]
+}
+
+model CartItem {
+  id        String   @id @default(cuid())
+  cartId    String
+  productId String
+  quantity  Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  cart      Cart     @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([cartId, productId])
+}
+
+model Order {
+  id          String      @id @default(cuid())
+  userId      String
+  status      OrderStatus @default(PLACED)
+  subtotalKrw Int
+  shippingKrw Int
+  totalKrw    Int
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  user        User        @relation(fields: [userId], references: [id], onDelete: Restrict)
+  items       OrderItem[]
+  payment     Payment?
+
+  @@index([userId, createdAt])
+}
+
+model OrderItem {
+  id          String  @id @default(cuid())
+  orderId     String
+  productId   String
+  title       String
+  unitPriceKrw Int
+  quantity    Int
+  order       Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product     Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+}
+
+model Payment {
+  /// Separate payment state allows PG integration later without rewriting order history.
+  id            String        @id @default(cuid())
+  orderId        String        @unique
+  provider       String
+  providerTxnId  String?
+  status         PaymentStatus @default(PENDING)
+  amountKrw      Int
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  order          Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+}
+
+model ModerationLog {
+  id          String        @id @default(cuid())
+  productId   String
+  adminId     String
+  beforeStatus ProductStatus
+  afterStatus ProductStatus
+  note        String?
+  createdAt   DateTime      @default(now())
+  product     Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  admin       User          @relation(fields: [adminId], references: [id], onDelete: Restrict)
+
+  @@index([productId, createdAt])
+}
